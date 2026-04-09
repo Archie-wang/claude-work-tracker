@@ -10,6 +10,7 @@ const props = defineProps({
 const expandedId = ref(null)
 const sessionTodos = ref({})
 const newTodoText = ref({})
+const editorTypes = ref({})  // { project_dir: 'vscode' | 'cursor' }
 
 function toggle(id) {
   if (expandedId.value === id) {
@@ -27,6 +28,24 @@ async function fetchTodos(sessionId) {
   } catch (e) {
     console.error('Failed to fetch todos:', e)
   }
+}
+
+async function fetchEditorType(projectDir) {
+  if (!projectDir || editorTypes.value[projectDir]) return
+  try {
+    const { data } = await claudeApi.detectEditor(projectDir)
+    editorTypes.value = { ...editorTypes.value, [projectDir]: data.editor }
+  } catch (e) {
+    editorTypes.value = { ...editorTypes.value, [projectDir]: 'vscode' }
+  }
+}
+
+function getEditorType(projectDir) {
+  return editorTypes.value[projectDir] || 'vscode'
+}
+
+function editorLabel(projectDir) {
+  return getEditorType(projectDir) === 'cursor' ? 'Cursor' : 'VS Code'
 }
 
 function projectName(dir) {
@@ -54,12 +73,21 @@ function statusClass(s) {
   return 'stopped'
 }
 
-async function openVSCode(projectDir, event) {
+async function openEditor(projectDir, event) {
   event.stopPropagation()
   try {
-    await claudeApi.openVSCode(projectDir)
+    await claudeApi.openEditor(projectDir)
   } catch (e) {
-    alert('Failed to open VS Code: ' + (e.response?.data?.detail || e.message))
+    alert('Failed to open editor: ' + (e.response?.data?.detail || e.message))
+  }
+}
+
+async function focusTerminal(sessionId, event) {
+  event.stopPropagation()
+  try {
+    await claudeApi.focusTerminal(sessionId)
+  } catch (e) {
+    alert('Failed to focus terminal: ' + (e.response?.data?.detail || e.message))
   }
 }
 
@@ -101,11 +129,14 @@ async function clearDone(sessionId) {
   await fetchTodos(sessionId)
 }
 
-// Preload todos for all sessions
+// Preload todos and editor types for all sessions
 watch(() => props.sessions, (list) => {
   for (const s of list) {
     if (!sessionTodos.value[s.session_id]) {
       fetchTodos(s.session_id)
+    }
+    if (s.project_dir) {
+      fetchEditorType(s.project_dir)
     }
   }
 }, { immediate: true })
@@ -121,10 +152,21 @@ watch(() => props.sessions, (list) => {
     <!-- Card Header -->
     <div class="card-top">
       <div class="card-name">{{ projectName(s.project_dir) }}</div>
-      <button class="vscode-btn" @click="openVSCode(s.project_dir, $event)" title="Open in VS Code">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-        VS Code
-      </button>
+      <div class="card-actions">
+        <button
+          v-if="s.is_running"
+          class="action-btn terminal-btn"
+          @click="focusTerminal(s.session_id, $event)"
+          title="Focus terminal"
+        >
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          Terminal
+        </button>
+        <button class="action-btn editor-btn" @click="openEditor(s.project_dir, $event)" :title="`Open in ${editorLabel(s.project_dir)}`">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          {{ editorLabel(s.project_dir) }}
+        </button>
+      </div>
     </div>
 
     <!-- Progress -->
@@ -251,6 +293,36 @@ watch(() => props.sessions, (list) => {
   white-space: nowrap;
 }
 .vscode-btn:hover { background: var(--accent); color: #fff; }
+
+.card-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.action-btn {
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s;
+  white-space: nowrap;
+}
+
+.editor-btn {
+  border: 1px solid var(--accent);
+  background: transparent;
+  color: var(--accent);
+}
+.editor-btn:hover { background: var(--accent); color: #fff; }
+
+.terminal-btn {
+  border: 1px solid var(--green, #16a34a);
+  background: transparent;
+  color: var(--green, #16a34a);
+}
+.terminal-btn:hover { background: var(--green, #16a34a); color: #fff; }
 
 /* Progress */
 .card-progress-section { margin-bottom: 12px; }

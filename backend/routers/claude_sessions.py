@@ -57,6 +57,11 @@ async def list_sessions():
 
 class OpenVSCodeRequest(BaseModel):
     project_dir: str
+    editor: str = "auto"  # auto / vscode / cursor
+
+
+class DetectEditorRequest(BaseModel):
+    project_dir: str
 
 
 class ScanDirRequest(BaseModel):
@@ -70,6 +75,67 @@ class ScanDirResult(BaseModel):
 
 class FocusTerminalRequest(BaseModel):
     session_id: str
+
+
+def _detect_editor_for_dir(project_dir: str) -> str:
+    """Detect whether a project directory is associated with VS Code or Cursor.
+
+    Priority:
+    1. .cursor/ folder present → cursor
+    2. .vscode/ folder present → vscode
+    3. Running process has project_dir open → cursor or vscode
+    4. Default → vscode
+    """
+    import os
+    if os.path.isdir(os.path.join(project_dir, ".cursor")):
+        return "cursor"
+    if os.path.isdir(os.path.join(project_dir, ".vscode")):
+        return "vscode"
+
+    # Check running processes
+    try:
+        ps_out = subprocess.run(
+            ["ps", "-eo", "pid,comm"], capture_output=True, text=True, timeout=5
+        )
+        cursor_pids = []
+        vscode_pids = []
+        for line in ps_out.stdout.strip().split("\n"):
+            parts = line.strip().split(None, 1)
+            if len(parts) < 2:
+                continue
+            pid, comm = parts
+            comm_lower = comm.lower()
+            if "cursor" in comm_lower:
+                cursor_pids.append(pid)
+            elif comm in ("code", "code helper", "Code Helper") or "/code" in comm:
+                vscode_pids.append(pid)
+
+        norm_dir = os.path.normpath(project_dir)
+        for editor, pids in [("cursor", cursor_pids), ("vscode", vscode_pids)]:
+            for pid in pids:
+                try:
+                    lsof_out = subprocess.run(
+                        ["lsof", "-p", pid],
+                        capture_output=True, text=True, timeout=5,
+                    )
+                    for lline in lsof_out.stdout.split("\n"):
+                        if norm_dir in lline:
+                            return editor
+                except Exception:
+                    continue
+    except Exception:
+        pass
+
+    return "vscode"
+
+
+@router.post("/detect-editor")
+async def detect_editor(req: DetectEditorRequest):
+    """Detect which editor (vscode or cursor) is associated with a project directory."""
+    import os
+    if not os.path.isdir(req.project_dir):
+        return {"editor": "vscode"}
+    return {"editor": _detect_editor_for_dir(req.project_dir)}
 
 
 @router.post("/focus-terminal")
@@ -98,19 +164,26 @@ async def scan_dir(req: ScanDirRequest):
 
 @router.post("/open-vscode")
 async def open_vscode(req: OpenVSCodeRequest):
-    """Open VS Code at the given project directory."""
+    """Open VS Code or Cursor at the given project directory."""
     import os
     import platform
     if not os.path.isdir(req.project_dir):
         raise HTTPException(status_code=400, detail="Directory not found")
+
+    editor = req.editor
+    if editor == "auto":
+        editor = _detect_editor_for_dir(req.project_dir)
+
     try:
         if platform.system() == "Darwin":
-            subprocess.Popen(["open", "-a", "Visual Studio Code", req.project_dir])
+            app_name = "Cursor" if editor == "cursor" else "Visual Studio Code"
+            subprocess.Popen(["open", "-a", app_name, req.project_dir])
         else:
-            subprocess.Popen(["code", req.project_dir])
-        return {"ok": True}
+            cmd = "cursor" if editor == "cursor" else "code"
+            subprocess.Popen([cmd, req.project_dir])
+        return {"ok": True, "editor": editor}
     except FileNotFoundError:
-        raise HTTPException(status_code=500, detail="VS Code not found.")
+        raise HTTPException(status_code=500, detail=f"{editor} not found.")
 
 
 @router.get("/sessions/{session_id}", response_model=ClaudeSessionOut)

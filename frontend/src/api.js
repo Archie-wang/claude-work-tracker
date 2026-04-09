@@ -33,7 +33,9 @@ export const reminderApi = {
 export const claudeApi = {
   sessions: () => api.get('/claude/sessions'),
   session: (id) => api.get(`/claude/sessions/${id}`),
-  openVSCode: (projectDir) => api.post('/claude/open-vscode', { project_dir: projectDir }),
+  detectEditor: (projectDir) => api.post('/claude/detect-editor', { project_dir: projectDir }),
+  openEditor: (projectDir, editor = 'auto') => api.post('/claude/open-vscode', { project_dir: projectDir, editor }),
+  openVSCode: (projectDir) => api.post('/claude/open-vscode', { project_dir: projectDir, editor: 'auto' }),
   focusTerminal: (sessionId) => api.post('/claude/focus-terminal', { session_id: sessionId }),
   scanDir: (directory) => api.post('/claude/scan-dir', { directory }),
   listTodos: (sessionId) => api.get(`/claude/sessions/${sessionId}/todos`),
