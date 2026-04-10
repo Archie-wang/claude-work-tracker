@@ -16,7 +16,7 @@ PROJECTS_DIR = os.path.join(CLAUDE_DIR, "projects")
 PLANS_DIR = os.path.join(CLAUDE_DIR, "plans")
 
 # Seconds threshold: if JSONL not modified within this, consider output done
-IDLE_THRESHOLD = 4
+IDLE_THRESHOLD = 10
 
 
 @dataclass

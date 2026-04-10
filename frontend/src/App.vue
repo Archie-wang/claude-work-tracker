@@ -6,7 +6,7 @@ import { useTheme } from './stores/theme.js'
 import Navbar from './components/Navbar.vue'
 import TaskForm from './components/TaskForm.vue'
 
-const { connect, requestNotification } = useWebSocket()
+const { connect } = useWebSocket()
 const store = useTaskStore()
 const { initTheme } = useTheme()
 
@@ -38,7 +38,6 @@ function onKeydown(e) {
 onMounted(() => {
   initTheme()
   connect()
-  requestNotification()
   window.addEventListener('keydown', onKeydown)
 })
 
