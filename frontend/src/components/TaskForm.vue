@@ -47,16 +47,14 @@ async function submit() {
         priority: priority.value,
       }))
     })
-    // Save directory to watch list for auto-detection
-    const dir = directory.value.trim()
-    if (dir) {
-      const watchList = JSON.parse(localStorage.getItem('cc-tracker-watch') || '[]')
-      const exists = watchList.some(w => w.directory === dir)
-      if (!exists) {
-        watchList.push({ directory: dir, priority: priority.value })
-        localStorage.setItem('cc-tracker-watch', JSON.stringify(watchList))
+    // Save only the selected project directories (not the parent scan dir)
+    const watchList = JSON.parse(localStorage.getItem('cc-tracker-watch') || '[]')
+    for (const item of items) {
+      if (!watchList.some(w => w.directory === item.directory)) {
+        watchList.push({ directory: item.directory, name: item.name, priority: priority.value })
       }
     }
+    localStorage.setItem('cc-tracker-watch', JSON.stringify(watchList))
     emit('created')
   } finally {
     saving.value = false

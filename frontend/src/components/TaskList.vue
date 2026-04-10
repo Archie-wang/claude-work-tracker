@@ -14,6 +14,13 @@ const taskDetail = ref(null)
 const newTodoText = ref('')
 
 onMounted(() => {
+  // Migrate old watch list format (parent dir entries without `name`) → clear them
+  const watchList = JSON.parse(localStorage.getItem('cc-tracker-watch') || '[]')
+  const cleaned = watchList.filter(w => w.name)
+  if (cleaned.length !== watchList.length) {
+    localStorage.setItem('cc-tracker-watch', JSON.stringify(cleaned))
+  }
+
   store.fetchTasks()
   fetchSessions()
   autoScanWatchedDirs()
@@ -33,31 +40,26 @@ async function fetchSessions() {
 async function autoScanWatchedDirs() {
   const watchList = JSON.parse(localStorage.getItem('cc-tracker-watch') || '[]')
   if (!watchList.length) return
-  for (const w of watchList) {
-    try {
-      const { data: projects } = await claudeApi.scanDir(w.directory)
-      if (projects.length) {
-        await taskApi.batchCreate({
-          tasks: projects.map(p => ({
-            name: p.name,
-            directory: p.directory,
-            priority: w.priority,
-          }))
-        })
-      }
-    } catch (e) {
-      // directory may not exist, skip
-    }
-  }
+  // Only recreate tasks whose specific directory is watched but no longer in the task list
+  const existingDirs = new Set(store.tasks.map(t => t.directory))
+  const toCreate = watchList.filter(w => !existingDirs.has(w.directory))
+  if (!toCreate.length) return
+  await taskApi.batchCreate({
+    tasks: toCreate.map(w => ({
+      name: w.name || w.directory.split('/').filter(Boolean).pop(),
+      directory: w.directory,
+      priority: w.priority,
+    }))
+  })
   await store.fetchTasks()
 }
 
 function getSession(task) {
-  return sessions.value.find(s =>
-    s.project_dir === task.directory ||
-    task.directory.startsWith(s.project_dir + '/') ||
-    s.project_dir.startsWith(task.directory + '/')
-  )
+  // Exact match first
+  const exact = sessions.value.find(s => s.project_dir === task.directory)
+  if (exact) return exact
+  // Session is a subdirectory of task (e.g. monorepo)
+  return sessions.value.find(s => s.project_dir.startsWith(task.directory + '/'))
 }
 
 const highTasks = computed(() =>
@@ -180,7 +182,15 @@ function notifyDone(name) {
 }
 
 async function deleteTask(taskId) {
+  const task = store.tasks.find(t => t.id === taskId)
   await store.deleteTask(taskId)
+  // Remove from watch list so it doesn't get recreated
+  if (task) {
+    const watchList = JSON.parse(localStorage.getItem('cc-tracker-watch') || '[]')
+    localStorage.setItem('cc-tracker-watch', JSON.stringify(
+      watchList.filter(w => w.directory !== task.directory)
+    ))
+  }
   if (expandedId.value === taskId) {
     expandedId.value = null
     taskDetail.value = null
@@ -271,25 +281,23 @@ function isSessionWaiting(task) {
   return s.output_status === 'waiting'
 }
 
-// Terminal focus
-async function focusTerminal(task, event) {
+// Smart open: focus terminal if Claude is running, otherwise open detected editor
+async function smartOpen(task, event) {
   event.stopPropagation()
   const s = getSession(task)
-  if (!s || !s.pid) return
-  try {
-    await claudeApi.focusTerminal(s.session_id)
-  } catch (e) {
-    alert('Failed: ' + (e.response?.data?.detail || e.message))
-  }
-}
-
-// VS Code
-async function openVSCode(dir, event) {
-  event.stopPropagation()
-  try {
-    await claudeApi.openVSCode(dir)
-  } catch (e) {
-    alert('Failed: ' + (e.response?.data?.detail || e.message))
+  if (s?.is_running && s?.pid) {
+    try {
+      await claudeApi.focusTerminal(s.session_id)
+    } catch (e) {
+      // fallback to editor if terminal focus fails
+      await claudeApi.openEditor(task.directory)
+    }
+  } else {
+    try {
+      await claudeApi.openEditor(task.directory)
+    } catch (e) {
+      alert('Failed: ' + (e.response?.data?.detail || e.message))
+    }
   }
 }
 </script>
@@ -362,7 +370,7 @@ async function openVSCode(dir, event) {
             @dragstart="onDragStart(task, $event)"
             @dragend="onDragEnd"
             @click="toggleTask(task.id)"
-            @dblclick.stop="openVSCode(task.directory, $event)"
+            @dblclick.stop="smartOpen(task, $event)"
           >
             <div class="tc-top">
               <input
@@ -377,11 +385,10 @@ async function openVSCode(dir, event) {
               />
               <span v-else class="tc-name" @click.stop="startEditName(task, $event)" title="Click to rename">{{ task.name }}</span>
               <div class="tc-top-btns" @click.stop>
-                <button v-if="getSession(task)?.is_running" class="tc-icon-btn tc-term-btn" @click="focusTerminal(task, $event)" title="Focus terminal">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-                </button>
-                <button class="tc-icon-btn" @click="openVSCode(task.directory, $event)" title="Open in VS Code">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                <button class="tc-icon-btn tc-open-btn" @click="smartOpen(task, $event)"
+                  :title="getSession(task)?.is_running ? 'Focus terminal' : 'Open in editor'">
+                  <svg v-if="getSession(task)?.is_running" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                  <svg v-else width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
                 </button>
                 <button class="tc-icon-btn tc-hide-btn" @click="hideTask(task.id)" title="Hide task">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
@@ -403,7 +410,7 @@ async function openVSCode(dir, event) {
                 </span>
               </template>
               <span class="tc-claude-status" :class="getSession(task).output_status">
-                {{ getSession(task).output_status === 'running' ? 'outputting...' : getSession(task).output_status === 'waiting' ? 'waiting for you...' : getSession(task).output_status === 'idle' ? 'done' : 'stopped' }}
+                {{ getSession(task).output_status === 'running' ? 'outputting...' : getSession(task).output_status === 'waiting' ? 'waiting for you...' : getSession(task).output_status === 'idle' ? 'idle' : 'stopped' }}
               </span>
             </div>
 
@@ -485,7 +492,7 @@ async function openVSCode(dir, event) {
             @dragstart="onDragStart(task, $event)"
             @dragend="onDragEnd"
             @click="toggleTask(task.id)"
-            @dblclick.stop="openVSCode(task.directory, $event)"
+            @dblclick.stop="smartOpen(task, $event)"
           >
             <div class="tc-top">
               <input
@@ -500,11 +507,10 @@ async function openVSCode(dir, event) {
               />
               <span v-else class="tc-name" @click.stop="startEditName(task, $event)" title="Click to rename">{{ task.name }}</span>
               <div class="tc-top-btns" @click.stop>
-                <button v-if="getSession(task)?.is_running" class="tc-icon-btn tc-term-btn" @click="focusTerminal(task, $event)" title="Focus terminal">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-                </button>
-                <button class="tc-icon-btn" @click="openVSCode(task.directory, $event)" title="Open in VS Code">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                <button class="tc-icon-btn tc-open-btn" @click="smartOpen(task, $event)"
+                  :title="getSession(task)?.is_running ? 'Focus terminal' : 'Open in editor'">
+                  <svg v-if="getSession(task)?.is_running" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                  <svg v-else width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
                 </button>
                 <button class="tc-icon-btn tc-hide-btn" @click="hideTask(task.id)" title="Hide task">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
@@ -526,7 +532,7 @@ async function openVSCode(dir, event) {
                 </span>
               </template>
               <span class="tc-claude-status" :class="getSession(task).output_status">
-                {{ getSession(task).output_status === 'running' ? 'outputting...' : getSession(task).output_status === 'waiting' ? 'waiting for you...' : getSession(task).output_status === 'idle' ? 'done' : 'stopped' }}
+                {{ getSession(task).output_status === 'running' ? 'outputting...' : getSession(task).output_status === 'waiting' ? 'waiting for you...' : getSession(task).output_status === 'idle' ? 'idle' : 'stopped' }}
               </span>
             </div>
 
@@ -698,7 +704,7 @@ async function openVSCode(dir, event) {
 .tc-icon-btn:hover { border-color: var(--accent); color: var(--accent); }
 .tc-del-btn:hover { border-color: var(--red); color: var(--red); background: rgba(239,68,68,0.06); }
 .tc-hide-btn:hover { border-color: var(--orange); color: var(--orange); background: rgba(245,158,11,0.06); }
-.tc-term-btn:hover { border-color: var(--green); color: var(--green); background: rgba(34,197,94,0.06); }
+.tc-open-btn:hover { border-color: var(--accent); color: var(--accent); background: rgba(79,70,229,0.06); }
 
 /* Claude session progress */
 .tc-claude {

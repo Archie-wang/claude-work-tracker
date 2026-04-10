@@ -16,7 +16,7 @@ PROJECTS_DIR = os.path.join(CLAUDE_DIR, "projects")
 PLANS_DIR = os.path.join(CLAUDE_DIR, "plans")
 
 # Seconds threshold: if JSONL not modified within this, consider output done
-IDLE_THRESHOLD = 12
+IDLE_THRESHOLD = 4
 
 
 @dataclass
@@ -85,7 +85,7 @@ def _decode_claude_path(encoded: str) -> str:
         # Try matching as many segments as possible into one directory name
         for end in range(len(parts), i, -1):
             candidate_parts = parts[i:end]
-            for sep in ["_", "-", ""]:
+            for sep in ["_", "-", ".", ""]:
                 segment = sep.join(candidate_parts)
                 test_path = os.path.join(path, segment)
                 if os.path.exists(test_path):
@@ -469,10 +469,10 @@ end tell
 
 if appNames contains "Terminal" then
     tell application "Terminal"
-        activate
         repeat with w in windows
             repeat with t in tabs of w
                 if tty of t is "{tty_path}" then
+                    activate
                     set selected tab of w to t
                     set index of w to 1
                     return "ok"
@@ -484,11 +484,11 @@ end if
 
 if appNames contains "iTerm2" then
     tell application "iTerm2"
-        activate
         repeat with w in windows
             repeat with aTab in tabs of w
                 repeat with s in sessions of aTab
                     if tty of s is "{tty_path}" then
+                        activate
                         select s
                         return "ok"
                     end if
@@ -500,7 +500,8 @@ end if
 '''
 
     try:
-        subprocess.run(["osascript", "-e", script], capture_output=True, timeout=5)
-        return True
+        result = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=5)
+        # AppleScript returns "ok" if it found and focused the window
+        return "ok" in result.stdout
     except Exception:
         return False

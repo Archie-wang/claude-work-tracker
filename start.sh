@@ -19,6 +19,10 @@ if ! command -v node &> /dev/null; then
     exit 1
 fi
 
+# ── Kill any existing processes on our ports ──
+lsof -ti :8000 | xargs kill -9 2>/dev/null || true
+lsof -ti :5173 | xargs kill -9 2>/dev/null || true
+
 # ── Backend: venv + deps ──
 if [ ! -d "$VENV_DIR" ]; then
     echo "[1/3] Creating Python venv..."
@@ -45,7 +49,7 @@ cd "$DIR/backend" && python3 -m uvicorn main:app --host 0.0.0.0 --port 8000 &
 BACKEND_PID=$!
 
 echo "Starting frontend on :5173 ..."
-cd "$DIR/frontend" && npx vite --host &
+cd "$DIR/frontend" && npx vite --host --port 5173 --strictPort &
 FRONTEND_PID=$!
 
 # Clean up on exit

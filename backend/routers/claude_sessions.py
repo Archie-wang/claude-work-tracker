@@ -176,8 +176,10 @@ async def open_vscode(req: OpenVSCodeRequest):
 
     try:
         if platform.system() == "Darwin":
-            app_name = "Cursor" if editor == "cursor" else "Visual Studio Code"
-            subprocess.Popen(["open", "-a", app_name, req.project_dir])
+            if editor == "cursor":
+                subprocess.Popen(["/usr/local/bin/cursor", req.project_dir])
+            else:
+                subprocess.Popen(["open", "-a", "Visual Studio Code", req.project_dir])
         else:
             cmd = "cursor" if editor == "cursor" else "code"
             subprocess.Popen([cmd, req.project_dir])
