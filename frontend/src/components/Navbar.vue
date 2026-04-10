@@ -78,13 +78,8 @@ function saveAuthor() {
           </button>
         </div>
       </div>
-      <button class="new-btn high" @click="emit('new-task', 'high')">
-        + High
-        <kbd>&#8984;1</kbd>
-      </button>
-      <button class="new-btn low" @click="emit('new-task', 'low')">
-        + Low
-        <kbd>&#8984;2</kbd>
+      <button class="new-btn add" @click="emit('new-task')">
+        + Add Task
       </button>
     </div>
   </nav>
@@ -199,7 +194,7 @@ function saveAuthor() {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 14px;
+  padding: 7px 16px;
   font-size: 13px;
   font-weight: 600;
   border-radius: var(--radius-sm);
@@ -207,30 +202,12 @@ function saveAuthor() {
   border: none;
   transition: all 0.15s;
 }
-.new-btn.high {
-  background: var(--high-btn-bg);
-  color: var(--high-btn-color);
-  border: 1px solid var(--high-btn-border);
+.new-btn.add {
+  background: var(--accent);
+  color: #fff;
+  border: 1px solid var(--accent);
 }
-.new-btn.high:hover { background: var(--accent-hover); color: #fff; }
-.new-btn.low {
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  border: 1px solid var(--border);
-}
-.new-btn.low:hover { border-color: var(--accent); color: var(--accent); }
-
-.new-btn kbd {
-  font-family: inherit;
-  font-size: 10px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(255,255,255,0.2);
-  opacity: 0.7;
-}
-.new-btn.low kbd {
-  background: var(--border);
-}
+.new-btn.add:hover { background: var(--accent-hover); }
 
 /* Theme picker */
 .theme-picker-wrap {
